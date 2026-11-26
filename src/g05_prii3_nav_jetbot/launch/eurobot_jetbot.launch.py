@@ -30,6 +30,9 @@ def generate_launch_description():
                           'launch', 'jetbot.py')
     navigation = os.path.join(get_package_share_directory('eurobot_gazebo'),
                               'launch', 'navigation.launch.py')
+    # Copia de los parametros de eurobot_gazebo con tolerancias mas grandes para el robot real
+    params = os.path.join(get_package_share_directory('g05_prii3_nav_jetbot'),
+                          'config', 'nav2_params_jetbot.yaml')
 
     return LaunchDescription([
         # Driver del robot: motores (/cmd_vel) y odometria (/odom)
@@ -39,7 +42,8 @@ def generate_launch_description():
         IncludeLaunchDescription(PythonLaunchDescriptionSource(navigation),
                                  launch_arguments={'use_sim_time': 'false',
                                                    'localization': 'false',
-                                                   'rviz': 'false'}.items()),
+                                                   'rviz': 'false',
+                                                   'params_file': params}.items()),
 
         # map -> odom: la odometria empieza donde esta el robot (centro del tablero)
         Node(package='tf2_ros', executable='static_transform_publisher',
