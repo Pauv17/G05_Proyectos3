@@ -4,7 +4,7 @@
   <name>g05_prii3_move_jetbot</name>
   <version>0.0.0</version>
   <description>TODO: Package description</description>
-  <maintainer email="Pauv17">pauv17</maintainer>
+  <maintainer email="Pauv17@example.com">pauv17</maintainer>
   <license>TODO: License declaration</license>
 
   <depend>rclpy</depend>
