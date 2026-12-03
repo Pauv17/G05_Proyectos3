@@ -4,10 +4,10 @@
 # aruco_coordenadas, con la camara USB conectada al PC) lleva el robot a los 4 ArUcos del
 # tablero, uno detras de otro, y al final lo devuelve al centro. Solo usa la camara.
 #
-#   Jetbot:  ros2 launch jetbot_pro_ros2 jetbot.py              (driver: motores /cmd_vel)
-#   PC:      ros2 run g05_prii3_aruco aruco_coordenadas
-#   PC:      ros2 run g05_prii3_nav_jetbot vision_navigation
-#   (PC y Jetbot en la misma red y con el mismo ROS_DOMAIN_ID)
+# En el laboratorio la camara cenital (otra Jetson) publica los topics por el WiFi en el
+# ROS_DOMAIN_ID 28. Se lanza en el Jetbot con vision_jetbot.launch.py, que mete el driver y
+# este nodo en el espacio de nombres de nuestro robot (p. ej. /robot5/cmd_vel) para no mover
+# los robots de los demas grupos.
 #
 # Como la camara ve el tablero en perspectiva, los pixeles se pasan a metros del tablero con
 # una homografia calculada con los 4 ArUcos fijos (sabemos donde estan en el tablero).
@@ -58,7 +58,9 @@ def normalizar(angulo):
 class VisionNavigation(Node):
     def __init__(self):
         super().__init__('vision_navigation')
-        self.pub_vel = self.create_publisher(Twist, '/cmd_vel', 10)
+        # 'cmd_vel' sin barra: queda dentro del espacio de nombres del robot (/robotX/cmd_vel).
+        # Los topics de la camara llevan barra porque son comunes para todos los robots.
+        self.pub_vel = self.create_publisher(Twist, 'cmd_vel', 10)
 
         self.pixeles = {}      # id -> [id, x, y, angulo] de la camara (en pixeles)
         for marker_id in list(ARUCOS_TABLERO) + [ARUCO_ROBOT]:
