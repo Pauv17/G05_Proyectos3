@@ -23,11 +23,10 @@ ARUCO_ROBOT = 52             # ArUco que lleva nuestro robot (grupo G05)
 ROBOT = 'robot5'             # espacio de nombres de nuestro robot
 RUTA = [22, 20, 21, 23]      # sentido horario visto desde arriba; al final, el centro
 
-# COMPROBAR EN CLASE: el yaw de la camara ya es hacia donde mira el robot (FRENTE = 0) y
-# con angular.z positivo el yaw sube (FACTOR_GIRO = 1). Si el robot gira hacia el lado
-# contrario, poner FACTOR_GIRO = -1; si va marcha atras, FRENTE = math.pi.
-FRENTE = 0.0
-FACTOR_GIRO = 1
+# FRENTE (angulo entre el ArUco y el frente del robot) y FACTOR_GIRO (sentido del giro) se
+# calculan solos al empezar (calibrar), asi da igual como este pegado el ArUco en el robot
+frente = 0.0
+factor_giro = 1
 K_W = 1.5           # giro proporcional al error de rumbo
 K_V = 0.0005        # avance proporcional al error en pixeles
 MAX_W = 1.0         # rad/s
@@ -51,6 +50,44 @@ def se_ve(marker_id):
     return marker_id in arucos and time.time() - arucos[marker_id]['hora'] < SIN_DATOS
 
 
+def esperar(nodo, segundos):
+    fin = time.time() + segundos
+    while time.time() < fin:
+        rclpy.spin_once(nodo, timeout_sec=0.05)
+
+
+def mover(nodo, pub, v, w, segundos):
+    vel = Twist()
+    vel.linear.x = v
+    vel.angular.z = w
+    fin = time.time() + segundos
+    while time.time() < fin:
+        pub.publish(vel)
+        rclpy.spin_once(nodo, timeout_sec=0.05)
+    pub.publish(Twist())
+    esperar(nodo, 0.5)       # que el robot se pare y la camara lo vea quieto
+
+
+def calibrar(nodo, pub):
+    # Fase 1: avanzar recto. La direccion en la que se mueve el ArUco es el frente del robot
+    global frente, factor_giro
+    antes = dict(arucos[ARUCO_ROBOT])
+    mover(nodo, pub, 0.12, 0.0, 1.5)
+    despues = arucos[ARUCO_ROBOT]
+    direccion = math.atan2(despues['y'] - antes['y'], despues['x'] - antes['x'])
+    frente = direccion - despues['yaw']
+    frente = math.atan2(math.sin(frente), math.cos(frente))
+
+    # Fase 2: girar con angular.z positivo. Si el yaw sube, factor_giro = 1; si baja, -1
+    antes = despues['yaw']
+    mover(nodo, pub, 0.0, 0.8, 0.8)
+    giro = arucos[ARUCO_ROBOT]['yaw'] - antes
+    giro = math.atan2(math.sin(giro), math.cos(giro))
+    factor_giro = 1 if giro > 0 else -1
+    nodo.get_logger().info(f'Calibrado: frente {math.degrees(frente):.0f} grados, '
+                           f'factor_giro {factor_giro}')
+
+
 def main():
     # Sin los manejadores de senales de ROS, al pulsar Ctrl+C se puede mandar la orden de parar
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
@@ -65,7 +102,10 @@ def main():
         while not all(se_ve(i) for i in RUTA + [ARUCO_ROBOT]):
             rclpy.spin_once(nodo, timeout_sec=0.1)
 
-        # 2. Ir a cada ArUco y al final al centro (None)
+        # 2. Calibrar: el robot avanza un poco y gira un poco
+        calibrar(nodo, pub)
+
+        # 3. Ir a cada ArUco y al final al centro (None)
         for objetivo in RUTA + [None]:
             nombre = 'centro' if objetivo is None else f'ArUco {objetivo}'
             nodo.get_logger().info(f'Yendo a {nombre}...')
@@ -89,7 +129,7 @@ def main():
                 distancia = math.hypot(o['u'] - r['u'], o['v'] - r['v'])
                 # Rumbo: direccion hacia el objetivo menos hacia donde mira el robot. Se calcula
                 # con x, y, yaw de la camara porque el yaw esta en los ejes del tablero
-                rumbo = math.atan2(o['y'] - r['y'], o['x'] - r['x']) - (r['yaw'] + FRENTE)
+                rumbo = math.atan2(o['y'] - r['y'], o['x'] - r['x']) - (r['yaw'] + frente)
                 rumbo = math.atan2(math.sin(rumbo), math.cos(rumbo))   # entre -pi y pi
                 nodo.get_logger().info(f'error {distancia:.0f} px, rumbo '
                                        f'{math.degrees(rumbo):.0f} grados',
@@ -104,7 +144,7 @@ def main():
 
                 # Ley de control: girar hacia el objetivo y, si ya lo encara, avanzar
                 vel = Twist()
-                vel.angular.z = max(-MAX_W, min(MAX_W, FACTOR_GIRO * K_W * rumbo))
+                vel.angular.z = max(-MAX_W, min(MAX_W, factor_giro * K_W * rumbo))
                 if abs(rumbo) < 0.4:
                     vel.linear.x = max(MIN_V, min(MAX_V, K_V * distancia))
                 elif abs(vel.angular.z) < MIN_W:       # girando en el sitio
