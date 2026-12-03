@@ -5,7 +5,8 @@
 # pixeles, entre el centro del ArUco del robot y el centro del ArUco de destino.
 #
 # En el laboratorio la camara cenital (otra Jetson) publica los topics por el WiFi en el
-# ROS_DOMAIN_ID 28. Se lanza en el Jetbot con vision_jetbot.launch.py (driver + este nodo).
+# ROS_DOMAIN_ID 28. Cada robot va en su espacio de nombres: el nuestro escucha
+# /robot5/cmd_vel. Se lanza con vision_jetbot.launch.py (driver en robot5 + este nodo).
 #
 # Los datos llegan por /overhead_camera/aruco_<ID> = [id, x, y, angulo del eje x del ArUco].
 import math
@@ -17,6 +18,7 @@ from rclpy.node import Node
 from std_msgs.msg import Float32MultiArray
 
 ARUCO_ROBOT = 55                  # nuestro robot (grupo G05)
+ROBOT = 'robot5'                  # espacio de nombres de nuestro robot
 RUTA = [22, 20, 21, 23]           # sentido horario visto desde arriba; al final, el centro
 
 # COMPROBAR EN CLASE (depende de como este pegado el ArUco en nuestro Jetbot):
@@ -44,7 +46,8 @@ def normalizar(angulo):
 class VisionNavigation(Node):
     def __init__(self):
         super().__init__('vision_navigation')
-        self.pub_vel = self.create_publisher(Twist, '/cmd_vel', 10)
+        # Solo movemos nuestro robot: /robot5/cmd_vel
+        self.pub_vel = self.create_publisher(Twist, f'/{ROBOT}/cmd_vel', 10)
 
         # Ultima posicion vista de cada ArUco (en pixeles). Los del tablero no se mueven, asi
         # que se guardan aunque el robot los tape al llegar.
