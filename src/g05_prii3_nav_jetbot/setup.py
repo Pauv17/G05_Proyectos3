@@ -34,6 +34,7 @@ setup(
             'predefined_navigation = g05_prii3_nav_jetbot.predefined_navigation:main',
             'autonomous_navigation = g05_prii3_nav_jetbot.autonomous_navigation:main',
             'eurobot_navigation = g05_prii3_nav_jetbot.eurobot_navigation:main',
+            'vision_navigation = g05_prii3_nav_jetbot.vision_navigation:main',
         ],
     },
 )

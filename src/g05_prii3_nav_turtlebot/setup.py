@@ -33,6 +33,7 @@ setup(
             'predefined_navigation = g05_prii3_nav_turtlebot.predefined_navigation:main',
             'autonomous_navigation = g05_prii3_nav_turtlebot.autonomous_navigation:main',
             'eurobot_navigation = g05_prii3_nav_turtlebot.eurobot_navigation:main',
+            'vision_navigation = g05_prii3_nav_turtlebot.vision_navigation:main',
         ],
     },
 )

@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
+# PBI 4.1: deteccion de ArUcos con la camara cenital (USB).
+# Cada ArUco tiene su topic /overhead_camera/aruco_<ID> con [id, x, y, angulo]:
+# x, y = centro en la imagen (pixeles), angulo = hacia donde apunta su lado de arriba (rad).
+# Si un ArUco deja de verse se publica la lista vacia.
+#   ros2 topic echo /overhead_camera/aruco_20
+import math
+
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import String, Float32MultiArray
 import cv2
 import numpy as np
 
@@ -10,6 +17,7 @@ class ArucoDetectorNode(Node):
         super().__init__('aruco_coordenadas')
         
         self.publisher_ = self.create_publisher(String, '/g05/arucos_coordenadas', 10)
+        self.publishers_aruco = {}   # id -> publisher de /overhead_camera/aruco_<id>
         
         # 1. Forzar V4L2 (el driver nativo de vídeo en Linux) para mayor velocidad
         self.cap = cv2.VideoCapture(2, cv2.CAP_V4L2)
@@ -30,6 +38,14 @@ class ArucoDetectorNode(Node):
         # 5. Aumentar la velocidad del temporizador de ROS de 10 FPS (0.1) a 30 FPS
         self.timer = self.create_timer(1.0 / 30.0, self.process_frame)
 
+    def publicar(self, marker_id, datos):
+        if marker_id not in self.publishers_aruco:
+            self.publishers_aruco[marker_id] = self.create_publisher(
+                Float32MultiArray, f'/overhead_camera/aruco_{marker_id}', 10)
+        msg = Float32MultiArray()
+        msg.data = datos
+        self.publishers_aruco[marker_id].publish(msg)
+
     def process_frame(self):
         ret, frame = self.cap.read()
         if not ret: return
@@ -38,7 +54,8 @@ class ArucoDetectorNode(Node):
         corners, ids, _ = self.detector.detectMarkers(gray)
         
         msg = String()
-        
+        vistos = []
+
         if ids is not None and len(ids) > 0:
             cv2.aruco.drawDetectedMarkers(frame, corners, ids)
             detected_info = []
@@ -74,6 +91,14 @@ class ArucoDetectorNode(Node):
                 
                 info_texto = f"ArUco ID: {marker_id} -> Coordenadas: [X:{centro_x}, Y:{centro_y}]"
                 detected_info.append(info_texto)
+
+                # PBI 4.1: topic de este ArUco con [id, x, y, angulo]
+                cx = float(np.mean(esquinas[:, 0]))
+                cy = float(np.mean(esquinas[:, 1]))
+                arriba = (esquinas[0] + esquinas[1]) / 2
+                angulo = math.atan2(arriba[1] - cy, arriba[0] - cx)
+                self.publicar(marker_id, [float(marker_id), cx, cy, angulo])
+                vistos.append(marker_id)
                 
                 cv2.putText(frame, f"ID: {marker_id} ({centro_x},{centro_y})", 
                             (centro_x - 40, centro_y - 15), 
@@ -92,6 +117,12 @@ class ArucoDetectorNode(Node):
             msg.data = "No ArUcos detectados"
 
         self.publisher_.publish(msg)
+
+        # Los que se veian antes y ahora no: se publica vacio
+        for marker_id in self.publishers_aruco:
+            if marker_id not in vistos:
+                self.publicar(marker_id, [])
+
         cv2.imshow("Deteccion ArUco", frame)
         cv2.waitKey(1)
 
