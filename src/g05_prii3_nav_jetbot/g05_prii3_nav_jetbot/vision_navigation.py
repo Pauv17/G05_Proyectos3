@@ -33,6 +33,7 @@ K_V = 0.0005        # avance proporcional al error en pixeles
 MAX_W = 1.0         # rad/s
 MAX_V = 0.15        # m/s
 UMBRAL = 100        # pixeles: a esta distancia se da el objetivo por alcanzado
+CERCA = 250         # pixeles: si esta asi de cerca y el objetivo queda detras, ya lo ha pasado
 MIN_V = 0.08        # m/s: mas despacio los motores del Jetbot no se mueven
 MIN_W = 0.5         # rad/s: igual para el giro
 SIN_DATOS = 0.5     # s: si en este tiempo no llega un ArUco es que no se ve
@@ -95,6 +96,10 @@ def main():
                                        throttle_duration_sec=0.5)
 
                 if distancia < UMBRAL:
+                    break
+                # Por el paralaje (el ArUco del robot esta en lo alto) el error en pixeles no
+                # llega a bajar del umbral: si esta cerca y el objetivo queda detras, ha llegado
+                if distancia < CERCA and abs(rumbo) > math.pi / 2:
                     break
 
                 # Ley de control: girar hacia el objetivo y, si ya lo encara, avanzar
