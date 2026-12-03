@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PBI 4.1: deteccion de ArUcos con la camara cenital (USB).
 # Cada ArUco tiene su topic /overhead_camera/aruco_<ID> con [id, x, y, angulo]:
-# x, y = centro en la imagen (pixeles), angulo = hacia donde apunta su lado de arriba (rad).
+# x, y = centro en la imagen (pixeles), angulo = direccion de su eje x en la imagen (rad).
 # Si un ArUco deja de verse se publica la lista vacia.
 #   ros2 topic echo /overhead_camera/aruco_20
 import math
@@ -95,8 +95,8 @@ class ArucoDetectorNode(Node):
                 # PBI 4.1: topic de este ArUco con [id, x, y, angulo]
                 cx = float(np.mean(esquinas[:, 0]))
                 cy = float(np.mean(esquinas[:, 1]))
-                arriba = (esquinas[0] + esquinas[1]) / 2
-                angulo = math.atan2(arriba[1] - cy, arriba[0] - cx)
+                eje_x = esquinas[1] - esquinas[0]   # de la esquina 0 a la esquina 1
+                angulo = math.atan2(eje_x[1], eje_x[0])
                 self.publicar(marker_id, [float(marker_id), cx, cy, angulo])
                 vistos.append(marker_id)
                 

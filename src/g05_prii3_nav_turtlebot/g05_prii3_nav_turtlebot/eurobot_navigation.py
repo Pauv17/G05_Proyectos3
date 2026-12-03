@@ -10,14 +10,16 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.parameter import Parameter
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 
+# Recorrido en sentido horario visto desde arriba. Con el robot en el centro mirando al lado
+# amarillo: primero el amarillo de su izquierda y el ultimo el azul de su izquierda.
 # x, y, angulo (rad). En cada ArUco el robot llega mirando hacia el siguiente punto,
 # asi no tiene que girar en el sitio al llegar y otra vez al salir.
 OBJETIVOS = [
-    ('ArUco arriba izquierda', 0.6, 1.4, 0.0),           # mirando al de arriba derecha
-    ('ArUco arriba derecha', 2.4, 1.4, -math.pi / 2),    # mirando hacia abajo
-    ('ArUco abajo derecha', 2.4, 0.6, math.pi),          # mirando a la izquierda
-    ('ArUco abajo izquierda', 0.6, 0.6, 0.42),           # mirando al centro
-    ('centro', 1.5, 1.0, math.pi),                       # como al empezar
+    ('ArUco 22 (amarillo)', 0.6, 0.6, math.pi / 2),     # mirando al 20
+    ('ArUco 20 (amarillo)', 0.6, 1.4, 0.0),             # mirando al 21
+    ('ArUco 21 (azul)', 2.4, 1.4, -math.pi / 2),        # mirando al 23
+    ('ArUco 23 (azul)', 2.4, 0.6, 2.72),                # mirando al centro
+    ('centro', 1.5, 1.0, math.pi),                      # como al empezar
 ]
 
 
