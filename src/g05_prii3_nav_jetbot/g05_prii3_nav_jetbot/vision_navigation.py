@@ -1,55 +1,53 @@
 #!/usr/bin/env python3
-# PBI 4.3: navegacion guiada por vision (Jetbot real).
+# PBI 4.3: navegacion guiada por vision (Jetbot real, laboratorio I3L7).
 # Lleva el robot a los 4 ArUcos del tablero y lo devuelve al centro usando solo la camara
 # cenital: el error se mide en pixeles entre el ArUco del robot y el ArUco de destino.
 #
 # Se lanza en el Jetbot con vision_jetbot.launch.py (ROS_DOMAIN_ID 28, el de la camara).
 # Nuestro robot va en el espacio de nombres robot5: escucha /robot5/cmd_vel.
 #
-# La camara publica /overhead_camera/aruco_<ID> = [id, x, y, angulo del eje x del ArUco]
+# La camara de clase publica /overhead_camera/aruco_<ID> como texto (std_msgs/String) en JSON:
+#   {"id": 52, "x": 0.589, "y": 1.237, "yaw": -3.123, "u": 1727.8, "v": 436.6}
+#   x, y, yaw = posicion (m) y orientacion (rad) en el tablero;  u, v = centro en la imagen (px)
+# Si un ArUco deja de verse (por ejemplo porque el robot lo tapa) deja de llegar su mensaje.
+import json
 import math
+import time
 
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.signals import SignalHandlerOptions
-from std_msgs.msg import Float32MultiArray
+from std_msgs.msg import String
 
 ARUCO_ROBOT = 52             # ArUco que lleva nuestro robot (grupo G05)
 ROBOT = 'robot5'             # espacio de nombres de nuestro robot
 RUTA = [22, 20, 21, 23]      # sentido horario visto desde arriba; al final, el centro
 
-# COMPROBAR EN CLASE (depende de como este pegado el ArUco en el Jetbot):
-# FRENTE: mueve el robot hacia delante y mira si la flecha de la imagen apunta hacia donde va.
-# FACTOR_GIRO: con angular.z = 0.5 el angulo del ArUco en la imagen tiene que bajar; si sube, 1.
-FRENTE = math.pi
-FACTOR_GIRO = -1
+# COMPROBAR EN CLASE: el yaw de la camara ya es hacia donde mira el robot (FRENTE = 0) y
+# con angular.z positivo el yaw sube (FACTOR_GIRO = 1). Si el robot gira hacia el lado
+# contrario, poner FACTOR_GIRO = -1; si va marcha atras, FRENTE = math.pi.
+FRENTE = 0.0
+FACTOR_GIRO = 1
 K_W = 1.5           # giro proporcional al error de rumbo
-K_V = 0.002         # avance proporcional al error en pixeles
+K_V = 0.0005        # avance proporcional al error en pixeles
 MAX_W = 1.0         # rad/s
 MAX_V = 0.15        # m/s
-UMBRAL = 25         # pixeles: a esta distancia se da el objetivo por alcanzado
+UMBRAL = 100        # pixeles: a esta distancia se da el objetivo por alcanzado
 MIN_V = 0.08        # m/s: mas despacio los motores del Jetbot no se mueven
 MIN_W = 0.5         # rad/s: igual para el giro
+SIN_DATOS = 0.5     # s: si en este tiempo no llega un ArUco es que no se ve
 
-arucos = {}         # ultima posicion vista de cada ArUco del tablero: id -> (x, y)
-visto = {}          # id -> True si la camara lo ve ahora, False si esta tapado
-robot = None        # posicion del robot: (x, y, angulo), None si no se ve
-
-
-def guardar_aruco(marker_id, msg):
-    if len(msg.data) >= 3:
-        arucos[marker_id] = (msg.data[1], msg.data[2])
-        visto[marker_id] = True
-    else:
-        visto[marker_id] = False
+arucos = {}         # id -> ultimo mensaje de la camara (diccionario) y cuando llego
 
 
-def guardar_robot(msg):
-    global robot
-    if len(msg.data) >= 4:
-        robot = (msg.data[1], msg.data[2], msg.data[3])
-    else:
-        robot = None
+def guardar(msg):
+    datos = json.loads(msg.data)
+    datos['hora'] = time.time()
+    arucos[int(datos['id'])] = datos
+
+
+def se_ve(marker_id):
+    return marker_id in arucos and time.time() - arucos[marker_id]['hora'] < SIN_DATOS
 
 
 def main():
@@ -57,16 +55,13 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     nodo = rclpy.create_node('vision_navigation')
     pub = nodo.create_publisher(Twist, f'/{ROBOT}/cmd_vel', 10)
-    for marker_id in RUTA:
-        nodo.create_subscription(Float32MultiArray, f'/overhead_camera/aruco_{marker_id}',
-                                 lambda msg, i=marker_id: guardar_aruco(i, msg), 10)
-    nodo.create_subscription(Float32MultiArray, f'/overhead_camera/aruco_{ARUCO_ROBOT}',
-                             guardar_robot, 10)
+    for marker_id in RUTA + [ARUCO_ROBOT]:
+        nodo.create_subscription(String, f'/overhead_camera/aruco_{marker_id}', guardar, 10)
 
     try:
         # 1. Esperar a ver los 4 ArUcos del tablero y el robot
         nodo.get_logger().info('Esperando a ver los ArUcos...')
-        while not all(i in arucos for i in RUTA) or robot is None:
+        while not all(se_ve(i) for i in RUTA + [ARUCO_ROBOT]):
             rclpy.spin_once(nodo, timeout_sec=0.1)
 
         # 2. Ir a cada ArUco y al final al centro (None)
@@ -74,27 +69,30 @@ def main():
             nombre = 'centro' if objetivo is None else f'ArUco {objetivo}'
             nodo.get_logger().info(f'Yendo a {nombre}...')
             while True:
-                rclpy.spin_once(nodo, timeout_sec=0.1)
-                if robot is None:                    # no se ve el robot: parar
+                rclpy.spin_once(nodo, timeout_sec=0.05)
+                if not se_ve(ARUCO_ROBOT):           # no se ve el robot: parar
                     pub.publish(Twist())
                     continue
 
                 # Posicion del objetivo en este momento (si mueven el ArUco, el robot lo sigue)
                 if objetivo is None:
                     # el centro del tablero es el punto medio de los 4 ArUcos
-                    ox = sum(arucos[i][0] for i in RUTA) / 4
-                    oy = sum(arucos[i][1] for i in RUTA) / 4
-                elif not visto[objetivo]:
+                    o = {k: sum(arucos[i][k] for i in RUTA) / 4 for k in ('x', 'y', 'u', 'v')}
+                elif not se_ve(objetivo):
                     break                            # el robot lo tapa: ha llegado
                 else:
-                    ox, oy = arucos[objetivo]
+                    o = arucos[objetivo]
+                r = arucos[ARUCO_ROBOT]
 
-                # Error visual: vector en pixeles del robot al objetivo
-                rx, ry, angulo = robot
-                distancia = math.hypot(ox - rx, oy - ry)
-                rumbo = math.atan2(oy - ry, ox - rx) - (angulo + FRENTE)
+                # Error visual en pixeles: del centro del robot al centro del objetivo
+                distancia = math.hypot(o['u'] - r['u'], o['v'] - r['v'])
+                # Rumbo: direccion hacia el objetivo menos hacia donde mira el robot. Se calcula
+                # con x, y, yaw de la camara porque el yaw esta en los ejes del tablero
+                rumbo = math.atan2(o['y'] - r['y'], o['x'] - r['x']) - (r['yaw'] + FRENTE)
                 rumbo = math.atan2(math.sin(rumbo), math.cos(rumbo))   # entre -pi y pi
-                nodo.get_logger().info(f'error {distancia:.0f} px', throttle_duration_sec=0.5)
+                nodo.get_logger().info(f'error {distancia:.0f} px, rumbo '
+                                       f'{math.degrees(rumbo):.0f} grados',
+                                       throttle_duration_sec=0.5)
 
                 if distancia < UMBRAL:
                     break
