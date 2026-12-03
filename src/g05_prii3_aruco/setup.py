@@ -29,6 +29,7 @@ setup(
     entry_points={
         'console_scripts': [
         'aruco_coordenadas = g05_prii3_aruco.aruco_coordenadas:main',
+        'aruco_coordenadas_sim = g05_prii3_aruco.aruco_coordenadas_sim:main',
         ],
     },
 )
