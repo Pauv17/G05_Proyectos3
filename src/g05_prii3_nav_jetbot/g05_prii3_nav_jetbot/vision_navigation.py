@@ -14,7 +14,7 @@ from geometry_msgs.msg import Twist
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Float32MultiArray
 
-ARUCO_ROBOT = 55             # nuestro robot (grupo G05)
+ARUCO_ROBOT = 52             # ArUco que lleva nuestro robot (grupo G05)
 ROBOT = 'robot5'             # espacio de nombres de nuestro robot
 RUTA = [22, 20, 21, 23]      # sentido horario visto desde arriba; al final, el centro
 
