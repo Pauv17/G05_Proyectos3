@@ -33,12 +33,33 @@ UMBRAL = 100        # px: a esta distancia el objetivo esta alcanzado
 CERCA = 250         # px: a esta distancia, si el objetivo se tapa o queda detras, ha llegado
 SIN_DATOS = 0.5     # s: si en este tiempo no llega un ArUco es que no se ve
 
+# Paralaje: el ArUco del robot esta mas alto que los del suelo, asi que la camara lo ve
+# desplazado hacia fuera (lejos del punto que tiene justo debajo). MEDIR CON UNA REGLA:
+ALTURA_ARUCO = 0.15     # m: altura del ArUco del robot sobre el suelo
+ALTURA_CAMARA = 2.0     # m: altura de la camara sobre el suelo
+
 # Se calculan al empezar (calibrar), asi da igual como este pegado el ArUco en el robot.
 # Si la calibracion no sale clara se quedan estos valores, que funcionan con nuestro ArUco
 frente = 0.0        # angulo entre el yaw del ArUco y el frente del robot
 factor_giro = 1     # 1 si con angular.z positivo el yaw sube, -1 si baja
 
 arucos = {}         # id -> ultimo mensaje de la camara (x, y, yaw, u, v) y cuando llego
+
+
+def centro_tablero():
+    # punto medio de los 4 ArUcos del suelo (la camara esta encima del centro del tablero)
+    return {k: sum(arucos[i][k] for i in RUTA) / 4 for k in ('x', 'y', 'u', 'v')}
+
+
+def robot_corregido():
+    # Posicion real del robot: se acerca la que ve la camara hacia el punto de debajo de la
+    # camara, en proporcion a la altura (regla de tres de los triangulos semejantes)
+    r = dict(arucos[ARUCO_ROBOT])
+    c = centro_tablero()
+    k = 1 - ALTURA_ARUCO / ALTURA_CAMARA
+    for eje in ('x', 'y', 'u', 'v'):
+        r[eje] = c[eje] + (r[eje] - c[eje]) * k
+    return r
 
 
 def guardar(msg):
@@ -129,11 +150,10 @@ def ir_a(nodo, pub, objetivo):
 
         # Posicion del objetivo: la ultima que ha dado la camara (si lo mueven, lo sigue)
         if objetivo is None:
-            # el centro del tablero es el punto medio de los 4 ArUcos
-            o = {k: sum(arucos[i][k] for i in RUTA) / 4 for k in ('x', 'y', 'u', 'v')}
+            o = centro_tablero()
         else:
             o = arucos[objetivo]
-        r = arucos[ARUCO_ROBOT]
+        r = robot_corregido()                # robot sin el error de paralaje
 
         # Error visual en pixeles: del centro del robot al centro del objetivo
         distancia = math.hypot(o['u'] - r['u'], o['v'] - r['v'])
@@ -142,9 +162,8 @@ def ir_a(nodo, pub, objetivo):
         nodo.get_logger().info(f'error {distancia:.0f} px, rumbo {math.degrees(rumbo):.0f} grados',
                                throttle_duration_sec=0.5)
 
-        # Llegada. Por el paralaje (el ArUco del robot esta en lo alto) el error no siempre
-        # baja del umbral; por eso tambien cuenta si, estando cerca, el objetivo le queda
-        # detras o el robot lo tapa
+        # Llegada: error menor que el umbral. Por si las alturas no estan bien medidas,
+        # tambien cuenta si, estando cerca, el objetivo le queda detras o el robot lo tapa
         if distancia < UMBRAL:
             return
         if distancia < CERCA and abs(rumbo) > math.pi / 2:
