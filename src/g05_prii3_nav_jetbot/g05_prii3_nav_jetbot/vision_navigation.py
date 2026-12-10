@@ -33,7 +33,8 @@ UMBRAL = 100        # px: a esta distancia el objetivo esta alcanzado
 CERCA = 250         # px: a esta distancia, si el objetivo se tapa o queda detras, ha llegado
 SIN_DATOS = 0.5     # s: si en este tiempo no llega un ArUco es que no se ve
 
-# Se calculan al empezar (calibrar), asi da igual como este pegado el ArUco en el robot
+# Se calculan al empezar (calibrar), asi da igual como este pegado el ArUco en el robot.
+# Si la calibracion no sale clara se quedan estos valores, que funcionan con nuestro ArUco
 frente = 0.0        # angulo entre el yaw del ArUco y el frente del robot
 factor_giro = 1     # 1 si con angular.z positivo el yaw sube, -1 si baja
 
@@ -82,25 +83,40 @@ def calibrar(nodo, pub):
     global frente, factor_giro
     mover(nodo, pub, 0.0, 0.0, 3.0)      # el driver tarda un poco en aceptar ordenes
 
-    # Fase 1: avanzar recto. La direccion en la que se ha movido es el frente del robot
+    # Fase 1: una vuelta entera sobre si mismo con angular.z positivo, hasta quedar mirando
+    # como al empezar. Si el yaw de la camara sube al girar, factor_giro = 1; si baja, -1
+    vel = Twist()
+    anterior = arucos[ARUCO_ROBOT]['yaw']
+    girado = 0.0                         # lo que lleva girado, sumando cada pasito
+    inicio = time.time()
+    while abs(girado) < 2 * math.pi and time.time() - inicio < 20:
+        rclpy.spin_once(nodo, timeout_sec=0.05)
+        if not se_ve(ARUCO_ROBOT):       # no se ve el robot: parar
+            pub.publish(Twist())
+            continue
+        yaw = arucos[ARUCO_ROBOT]['yaw']
+        girado += normalizar(yaw - anterior)
+        anterior = yaw
+        # al final de la vuelta mas despacio, para pararse cerca de la posicion inicial
+        vel.angular.z = 0.8 if abs(girado) < 2 * math.pi - 0.5 else MIN_W
+        pub.publish(vel)
+    pub.publish(Twist())
+    if abs(girado) > 0.3:
+        factor_giro = 1 if girado > 0 else -1
+
+    # Fase 2: avanzar un poco y volver atras lo mismo. La direccion en la que se ha movido
+    # es el frente del robot; al volver atras se queda donde estaba
     x0, y0, _ = posicion_media(nodo)
-    mover(nodo, pub, 0.12, 0.0, 3.0)
+    mover(nodo, pub, 0.12, 0.0, 2.0)
     x1, y1, yaw1 = posicion_media(nodo)
+    mover(nodo, pub, -0.12, 0.0, 2.0)
     avance = math.hypot(x1 - x0, y1 - y0)
-    if avance > 0.08:
+    if avance > 0.05:
         frente = normalizar(math.atan2(y1 - y0, x1 - x0) - yaw1)
 
-    # Fase 2: girar con angular.z positivo. Si el yaw sube, factor_giro = 1; si baja, -1
-    mover(nodo, pub, 0.0, 0.8, 1.0)
-    _, _, yaw2 = posicion_media(nodo)
-    giro = normalizar(yaw2 - yaw1)
-    if abs(giro) > 0.3:
-        factor_giro = 1 if giro > 0 else -1
-
-    # si el robot casi no se ha movido se quedan frente 0 y factor_giro 1 (ya funcionaron)
-    nodo.get_logger().info(f'Calibrado: avance {avance * 100:.0f} cm, giro '
-                           f'{math.degrees(giro):.0f} grados -> frente '
-                           f'{math.degrees(frente):.0f} grados, factor_giro {factor_giro}')
+    nodo.get_logger().info(f'Calibrado: ha girado {math.degrees(girado):.0f} grados y avanzado '
+                           f'{avance * 100:.0f} cm -> factor_giro {factor_giro}, frente '
+                           f'{math.degrees(frente):.0f} grados')
 
 
 def ir_a(nodo, pub, objetivo):
@@ -163,7 +179,7 @@ def main():
         while not all(se_ve(i) for i in RUTA + [ARUCO_ROBOT]):
             rclpy.spin_once(nodo, timeout_sec=0.1)
 
-        # 2. Calibrar: el robot avanza un poco y gira un poco
+        # 2. Calibrar: una vuelta sobre si mismo y avanzar y volver atras
         calibrar(nodo, pub)
 
         # 3. Ir a cada ArUco y al final al centro (None)
