@@ -69,23 +69,37 @@ def mover(nodo, pub, v, w, segundos):
 
 
 def calibrar(nodo, pub):
-    # Fase 1: avanzar recto. La direccion en la que se mueve el ArUco es el frente del robot
+    # Si la calibracion no sale clara se quedan estos valores, que ya funcionaron en clase
+    # (el yaw de la camara es hacia donde mira el robot y con angular.z positivo sube)
     global frente, factor_giro
+    frente = 0.0
+    factor_giro = 1
+    esperar(nodo, 3.0)       # el driver tarda un poco en aceptar ordenes al arrancar
+
+    # Fase 1: avanzar recto. La direccion en la que se mueve el ArUco es el frente del robot
     antes = dict(arucos[ARUCO_ROBOT])
-    mover(nodo, pub, 0.12, 0.0, 1.5)
-    despues = arucos[ARUCO_ROBOT]
-    direccion = math.atan2(despues['y'] - antes['y'], despues['x'] - antes['x'])
-    frente = direccion - despues['yaw']
-    frente = math.atan2(math.sin(frente), math.cos(frente))
+    mover(nodo, pub, 0.12, 0.0, 2.0)
+    despues = dict(arucos[ARUCO_ROBOT])
+    avance = math.hypot(despues['x'] - antes['x'], despues['y'] - antes['y'])
+    if avance > 0.08:
+        direccion = math.atan2(despues['y'] - antes['y'], despues['x'] - antes['x'])
+        frente = direccion - despues['yaw']
+        frente = math.atan2(math.sin(frente), math.cos(frente))
+    else:
+        nodo.get_logger().warn(f'Solo ha avanzado {avance * 100:.0f} cm: uso frente 0')
 
     # Fase 2: girar con angular.z positivo. Si el yaw sube, factor_giro = 1; si baja, -1
-    antes = despues['yaw']
-    mover(nodo, pub, 0.0, 0.8, 0.8)
-    giro = arucos[ARUCO_ROBOT]['yaw'] - antes
+    mover(nodo, pub, 0.0, 0.8, 1.0)
+    giro = arucos[ARUCO_ROBOT]['yaw'] - despues['yaw']
     giro = math.atan2(math.sin(giro), math.cos(giro))
-    factor_giro = 1 if giro > 0 else -1
-    nodo.get_logger().info(f'Calibrado: frente {math.degrees(frente):.0f} grados, '
-                           f'factor_giro {factor_giro}')
+    if abs(giro) > 0.3:
+        factor_giro = 1 if giro > 0 else -1
+    else:
+        nodo.get_logger().warn(f'Solo ha girado {math.degrees(giro):.0f} grados: uso factor_giro 1')
+
+    nodo.get_logger().info(f'Calibrado: avance {avance * 100:.0f} cm, giro '
+                           f'{math.degrees(giro):.0f} grados -> frente '
+                           f'{math.degrees(frente):.0f} grados, factor_giro {factor_giro}')
 
 
 def main():
