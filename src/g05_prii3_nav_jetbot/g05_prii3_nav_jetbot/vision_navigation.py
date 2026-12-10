@@ -23,40 +23,40 @@ ARUCO_ROBOT = 52             # ArUco que lleva nuestro robot (grupo G05)
 ROBOT = 'robot5'             # espacio de nombres de nuestro robot
 RUTA = [22, 20, 21, 23]      # sentido horario visto desde arriba; al final, el centro
 
-# FRENTE (angulo entre el ArUco y el frente del robot) y FACTOR_GIRO (sentido del giro) se
-# calculan solos al empezar (calibrar), asi da igual como este pegado el ArUco en el robot
-frente = 0.0
-factor_giro = 1
 K_W = 1.5           # giro proporcional al error de rumbo
 K_V = 0.0005        # avance proporcional al error en pixeles
 MAX_W = 1.0         # rad/s
 MAX_V = 0.15        # m/s
-UMBRAL = 100        # pixeles: a esta distancia se da el objetivo por alcanzado
-CERCA = 250         # pixeles: si esta asi de cerca y el objetivo queda detras, ya lo ha pasado
 MIN_V = 0.08        # m/s: mas despacio los motores del Jetbot no se mueven
 MIN_W = 0.5         # rad/s: igual para el giro
-SIN_DATOS = 0.5     # s: si en este tiempo no llega un ArUco es que no se ve
+UMBRAL = 100        # px: a esta distancia el objetivo esta alcanzado
+CERCA = 250         # px: a esta distancia, si el objetivo se tapa o queda detras, ha llegado
+SIN_DATOS = 1.0     # s: si en este tiempo no llega un ArUco es que no se ve
 
-arucos = {}         # id -> ultimo mensaje de la camara (diccionario) y cuando llego
+# Se calculan al empezar (calibrar), asi da igual como este pegado el ArUco en el robot
+frente = 0.0        # angulo entre el yaw del ArUco y el frente del robot
+factor_giro = 1     # 1 si con angular.z positivo el yaw sube, -1 si baja
+
+arucos = {}         # id -> ultimo mensaje de la camara (x, y, yaw, u, v) y cuando llego
 
 
 def guardar(msg):
     datos = json.loads(msg.data)
     datos['hora'] = time.time()
-    arucos[int(datos['id'])] = datos
+    arucos[datos['id']] = datos
 
 
 def se_ve(marker_id):
     return marker_id in arucos and time.time() - arucos[marker_id]['hora'] < SIN_DATOS
 
 
-def esperar(nodo, segundos):
-    fin = time.time() + segundos
-    while time.time() < fin:
-        rclpy.spin_once(nodo, timeout_sec=0.05)
+def normalizar(angulo):
+    # deja el angulo entre -pi y pi
+    return math.atan2(math.sin(angulo), math.cos(angulo))
 
 
 def mover(nodo, pub, v, w, segundos):
+    # manda la velocidad durante unos segundos y luego para
     vel = Twist()
     vel.linear.x = v
     vel.angular.z = w
@@ -65,41 +65,87 @@ def mover(nodo, pub, v, w, segundos):
         pub.publish(vel)
         rclpy.spin_once(nodo, timeout_sec=0.05)
     pub.publish(Twist())
-    esperar(nodo, 0.5)       # que el robot se pare y la camara lo vea quieto
+
+
+def posicion_media(nodo):
+    # media de la posicion del robot durante 1 s: una sola lectura de la camara tiene ruido
+    xs, ys = [], []
+    fin = time.time() + 1.0
+    while time.time() < fin:
+        rclpy.spin_once(nodo, timeout_sec=0.05)
+        xs.append(arucos[ARUCO_ROBOT]['x'])
+        ys.append(arucos[ARUCO_ROBOT]['y'])
+    return sum(xs) / len(xs), sum(ys) / len(ys), arucos[ARUCO_ROBOT]['yaw']
 
 
 def calibrar(nodo, pub):
-    # Si la calibracion no sale clara se quedan estos valores, que ya funcionaron en clase
-    # (el yaw de la camara es hacia donde mira el robot y con angular.z positivo sube)
     global frente, factor_giro
-    frente = 0.0
-    factor_giro = 1
-    esperar(nodo, 3.0)       # el driver tarda un poco en aceptar ordenes al arrancar
+    mover(nodo, pub, 0.0, 0.0, 3.0)      # el driver tarda un poco en aceptar ordenes
 
-    # Fase 1: avanzar recto. La direccion en la que se mueve el ArUco es el frente del robot
-    antes = dict(arucos[ARUCO_ROBOT])
-    mover(nodo, pub, 0.12, 0.0, 2.0)
-    despues = dict(arucos[ARUCO_ROBOT])
-    avance = math.hypot(despues['x'] - antes['x'], despues['y'] - antes['y'])
+    # Fase 1: avanzar recto. La direccion en la que se ha movido es el frente del robot
+    x0, y0, _ = posicion_media(nodo)
+    mover(nodo, pub, 0.12, 0.0, 3.0)
+    x1, y1, yaw1 = posicion_media(nodo)
+    avance = math.hypot(x1 - x0, y1 - y0)
     if avance > 0.08:
-        direccion = math.atan2(despues['y'] - antes['y'], despues['x'] - antes['x'])
-        frente = direccion - despues['yaw']
-        frente = math.atan2(math.sin(frente), math.cos(frente))
-    else:
-        nodo.get_logger().warn(f'Solo ha avanzado {avance * 100:.0f} cm: uso frente 0')
+        frente = normalizar(math.atan2(y1 - y0, x1 - x0) - yaw1)
 
     # Fase 2: girar con angular.z positivo. Si el yaw sube, factor_giro = 1; si baja, -1
     mover(nodo, pub, 0.0, 0.8, 1.0)
-    giro = arucos[ARUCO_ROBOT]['yaw'] - despues['yaw']
-    giro = math.atan2(math.sin(giro), math.cos(giro))
+    _, _, yaw2 = posicion_media(nodo)
+    giro = normalizar(yaw2 - yaw1)
     if abs(giro) > 0.3:
         factor_giro = 1 if giro > 0 else -1
-    else:
-        nodo.get_logger().warn(f'Solo ha girado {math.degrees(giro):.0f} grados: uso factor_giro 1')
 
+    # si el robot casi no se ha movido se quedan frente 0 y factor_giro 1 (ya funcionaron)
     nodo.get_logger().info(f'Calibrado: avance {avance * 100:.0f} cm, giro '
                            f'{math.degrees(giro):.0f} grados -> frente '
                            f'{math.degrees(frente):.0f} grados, factor_giro {factor_giro}')
+
+
+def ir_a(nodo, pub, objetivo):
+    # Lleva el robot al ArUco "objetivo" (o al centro del tablero si objetivo es None)
+    while True:
+        rclpy.spin_once(nodo, timeout_sec=0.05)
+        if not se_ve(ARUCO_ROBOT):           # no se ve el robot: parar y esperar
+            pub.publish(Twist())
+            continue
+
+        # Posicion del objetivo: la ultima que ha dado la camara (si lo mueven, lo sigue)
+        if objetivo is None:
+            # el centro del tablero es el punto medio de los 4 ArUcos
+            o = {k: sum(arucos[i][k] for i in RUTA) / 4 for k in ('x', 'y', 'u', 'v')}
+        else:
+            o = arucos[objetivo]
+        r = arucos[ARUCO_ROBOT]
+
+        # Error visual en pixeles: del centro del robot al centro del objetivo
+        distancia = math.hypot(o['u'] - r['u'], o['v'] - r['v'])
+        # Rumbo: direccion hacia el objetivo menos hacia donde mira el robot (en el tablero)
+        rumbo = normalizar(math.atan2(o['y'] - r['y'], o['x'] - r['x']) - (r['yaw'] + frente))
+        nodo.get_logger().info(f'error {distancia:.0f} px, rumbo {math.degrees(rumbo):.0f} grados',
+                               throttle_duration_sec=0.5)
+
+        # Llegada. Por el paralaje (el ArUco del robot esta en lo alto) el error no siempre
+        # baja del umbral; por eso tambien cuenta si, estando cerca, el robot tapa el
+        # objetivo o el objetivo le queda detras. Si se deja de ver estando lejos, es un
+        # fallo de la camara: sigue yendo a la ultima posicion conocida.
+        if distancia < UMBRAL:
+            return
+        if distancia < CERCA:
+            if objetivo is not None and not se_ve(objetivo):
+                return
+            if abs(rumbo) > math.pi / 2:
+                return
+
+        # Ley de control: girar hacia el objetivo y, si ya lo encara, avanzar
+        vel = Twist()
+        vel.angular.z = max(-MAX_W, min(MAX_W, factor_giro * K_W * rumbo))
+        if abs(rumbo) < 0.4:
+            vel.linear.x = max(MIN_V, min(MAX_V, K_V * distancia))
+        elif abs(vel.angular.z) < MIN_W:       # girando en el sitio
+            vel.angular.z = math.copysign(MIN_W, vel.angular.z)
+        pub.publish(vel)
 
 
 def main():
@@ -123,48 +169,7 @@ def main():
         for objetivo in RUTA + [None]:
             nombre = 'centro' if objetivo is None else f'ArUco {objetivo}'
             nodo.get_logger().info(f'Yendo a {nombre}...')
-            while True:
-                rclpy.spin_once(nodo, timeout_sec=0.05)
-                if not se_ve(ARUCO_ROBOT):           # no se ve el robot: parar
-                    pub.publish(Twist())
-                    continue
-
-                # Posicion del objetivo en este momento (si mueven el ArUco, el robot lo sigue)
-                if objetivo is None:
-                    # el centro del tablero es el punto medio de los 4 ArUcos
-                    o = {k: sum(arucos[i][k] for i in RUTA) / 4 for k in ('x', 'y', 'u', 'v')}
-                elif not se_ve(objetivo):
-                    break                            # el robot lo tapa: ha llegado
-                else:
-                    o = arucos[objetivo]
-                r = arucos[ARUCO_ROBOT]
-
-                # Error visual en pixeles: del centro del robot al centro del objetivo
-                distancia = math.hypot(o['u'] - r['u'], o['v'] - r['v'])
-                # Rumbo: direccion hacia el objetivo menos hacia donde mira el robot. Se calcula
-                # con x, y, yaw de la camara porque el yaw esta en los ejes del tablero
-                rumbo = math.atan2(o['y'] - r['y'], o['x'] - r['x']) - (r['yaw'] + frente)
-                rumbo = math.atan2(math.sin(rumbo), math.cos(rumbo))   # entre -pi y pi
-                nodo.get_logger().info(f'error {distancia:.0f} px, rumbo '
-                                       f'{math.degrees(rumbo):.0f} grados',
-                                       throttle_duration_sec=0.5)
-
-                if distancia < UMBRAL:
-                    break
-                # Por el paralaje (el ArUco del robot esta en lo alto) el error en pixeles no
-                # llega a bajar del umbral: si esta cerca y el objetivo queda detras, ha llegado
-                if distancia < CERCA and abs(rumbo) > math.pi / 2:
-                    break
-
-                # Ley de control: girar hacia el objetivo y, si ya lo encara, avanzar
-                vel = Twist()
-                vel.angular.z = max(-MAX_W, min(MAX_W, factor_giro * K_W * rumbo))
-                if abs(rumbo) < 0.4:
-                    vel.linear.x = max(MIN_V, min(MAX_V, K_V * distancia))
-                elif abs(vel.angular.z) < MIN_W:       # girando en el sitio
-                    vel.angular.z = math.copysign(MIN_W, vel.angular.z)
-                pub.publish(vel)
-
+            ir_a(nodo, pub, objetivo)
             pub.publish(Twist())
             nodo.get_logger().info(f'He llegado a {nombre}')
 
