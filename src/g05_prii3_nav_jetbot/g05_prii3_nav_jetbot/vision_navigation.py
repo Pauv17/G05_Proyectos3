@@ -31,7 +31,7 @@ MIN_V = 0.08        # m/s: mas despacio los motores del Jetbot no se mueven
 MIN_W = 0.5         # rad/s: igual para el giro
 UMBRAL = 100        # px: a esta distancia el objetivo esta alcanzado
 CERCA = 250         # px: a esta distancia, si el objetivo se tapa o queda detras, ha llegado
-SIN_DATOS = 1.0     # s: si en este tiempo no llega un ArUco es que no se ve
+SIN_DATOS = 0.5     # s: si en este tiempo no llega un ArUco es que no se ve
 
 # Se calculan al empezar (calibrar), asi da igual como este pegado el ArUco en el robot
 frente = 0.0        # angulo entre el yaw del ArUco y el frente del robot
@@ -127,16 +127,17 @@ def ir_a(nodo, pub, objetivo):
                                throttle_duration_sec=0.5)
 
         # Llegada. Por el paralaje (el ArUco del robot esta en lo alto) el error no siempre
-        # baja del umbral; por eso tambien cuenta si, estando cerca, el robot tapa el
-        # objetivo o el objetivo le queda detras. Si se deja de ver estando lejos, es un
-        # fallo de la camara: sigue yendo a la ultima posicion conocida.
+        # baja del umbral; por eso tambien cuenta si, estando cerca, el objetivo le queda
+        # detras o el robot lo tapa
         if distancia < UMBRAL:
             return
-        if distancia < CERCA:
-            if objetivo is not None and not se_ve(objetivo):
-                return
-            if abs(rumbo) > math.pi / 2:
-                return
+        if distancia < CERCA and abs(rumbo) > math.pi / 2:
+            return
+        if objetivo is not None and not se_ve(objetivo):
+            if distancia < CERCA:
+                return                       # lo tapa el robot: ha llegado
+            pub.publish(Twist())             # lejos y no se ve: parar hasta que se vea
+            continue
 
         # Ley de control: girar hacia el objetivo y, si ya lo encara, avanzar
         vel = Twist()
