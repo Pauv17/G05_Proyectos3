@@ -168,13 +168,13 @@ def main():
 
         # 3. Ir a cada ArUco y al final al centro (None)
         for objetivo in RUTA + [None]:
-            nombre = 'centro' if objetivo is None else f'ArUco {objetivo}'
+            nombre = 'centro' if objetivo is None else f'ArUco = {objetivo}'
             nodo.get_logger().info(f'Yendo a {nombre}...')
             ir_a(nodo, pub, objetivo)
             pub.publish(Twist())
-            nodo.get_logger().info(f'He llegado a {nombre}')
+            nodo.get_logger().info(f'{nombre} alcanzado')
 
-        nodo.get_logger().info('Recorrido terminado')
+        nodo.get_logger().info('Recorrido completado')
     except KeyboardInterrupt:
         pass
     finally:
